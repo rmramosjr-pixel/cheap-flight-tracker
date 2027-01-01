@@ -1,0 +1,258 @@
+{
+  "name": "MNL-IAD Flight Tracker - Slack + Supabase",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-1111-4111-8111-111111111111",
+      "name": "Daily 8 AM Manila",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.parallel.ai/v1/flights/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "PASTE_YOUR_PARALLEL_API_KEY_HERE"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\n  \"origin\": \"MNL\",\n  \"destination\": \"IAD\",\n  \"departure_date\": \"2027-06-01\",\n  \"return_date\": \"2027-06-30\",\n  \"adults\": 1,\n  \"cabin\": \"economy\",\n  \"currency\": \"PHP\",\n  \"max_price\": 70000,\n  \"sort\": \"price\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-3333-4333-8333-333333333333",
+      "name": "Search Round-Trip Flights",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = Array.isArray($json.results) ? $json.results : [];\nconst checkedAt = new Date().toISOString();\n\nif (results.length === 0) {\n  return [{\n    json: {\n      found: false,\n      currency: 'PHP',\n      origin: 'MNL',\n      destination: 'IAD',\n      departureDate: '2027-06-01',\n      returnDate: '2027-06-30',\n      adults: 1,\n      cabin: 'economy',\n      price: null,\n      airline: null,\n      outboundStops: null,\n      inboundStops: null,\n      departAt: null,\n      arriveAt: null,\n      returnDepartAt: null,\n      returnArriveAt: null,\n      bookingLink: null,\n      checkedAt,\n      alertEligible: false,\n      status: 'no_results',\n      message: 'No flight results returned by the API.'\n    }\n  }];\n}\n\nreturn results.map((flight) => {\n  const outbound = flight.outbound ?? {};\n  const inbound = flight.inbound ?? {};\n  const outboundSegments = outbound.segments ?? [];\n  const inboundSegments = inbound.segments ?? [];\n  const airlines = [...new Set(\n    [...outboundSegments, ...inboundSegments]\n      .map(segment => segment.airline)\n      .filter(Boolean)\n  )];\n  const price = Number(flight.price);\n  const currency = flight.currency ?? 'PHP';\n  const validPrice = Number.isFinite(price);\n  const alertEligible =\n    validPrice &&\n    currency === 'PHP' &&\n    price >= 60000 &&\n    price <= 70000;\n\n  const identityParts = [\n    'MNL', 'IAD', '2027-06-01', '2027-06-30', '1', 'economy',\n    currency,\n    String(validPrice ? price : ''),\n    airlines.join(', ') || flight.airline || '',\n    String(outbound.stops ?? 0),\n    String(inbound.stops ?? 0),\n    outbound.departure_time ?? '',\n    outbound.arrival_time ?? '',\n    inbound.departure_time ?? '',\n    inbound.arrival_time ?? '',\n    flight.url ?? flight.booking_url ?? ''\n  ];\n  const dedupeKey = identityParts.map(value =>\n    String(value).trim().toLowerCase().replaceAll('|', ' ')\n  ).join('|');\n\n  return {\n    json: {\n      found: true,\n      dedupe_key: dedupeKey,\n      origin: 'MNL',\n      destination: 'IAD',\n      departureDate: '2027-06-01',\n      returnDate: '2027-06-30',\n      adults: 1,\n      cabin: 'economy',\n      price: validPrice ? price : null,\n      currency,\n      airline: airlines.join(', ') || flight.airline || null,\n      outboundStops: Number(outbound.stops ?? 0),\n      inboundStops: Number(inbound.stops ?? 0),\n      departAt: outbound.departure_time ?? null,\n      arriveAt: outbound.arrival_time ?? null,\n      returnDepartAt: inbound.departure_time ?? null,\n      returnArriveAt: inbound.arrival_time ?? null,\n      bookingLink: flight.url ?? flight.booking_url ?? null,\n      checkedAt,\n      alertEligible,\n      status: validPrice ? 'priced' : 'missing_price'\n    }\n  };\n});"
+      },
+      "id": "a1b2c3d4-4444-4444-8444-444444444444",
+      "name": "Find Cheapest Offer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "price-min-condition",
+              "leftValue": "={{ $json.currency === 'PHP' ? $json.price : 0 }}",
+              "rightValue": 60000,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "price-max-condition",
+              "leftValue": "={{ $json.currency === 'PHP' ? $json.price : 999999999 }}",
+              "rightValue": 70000,
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-5555-4555-8555-555555555555",
+      "name": "Is Fare Between PHP 60K and 70K?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SLACK_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=✈️ Flight price alert: MNL → IAD\n\nFare: ₱{{ Number($json.price).toLocaleString('en-PH') }}\nAirline(s): {{ $json.airline || 'Not provided' }}\nDates: June 1–30, 2027 | 1 adult | Economy\nOutbound stops: {{ $json.outboundStops }} | Return stops: {{ $json.inboundStops }}\nDepart: {{ $json.departAt || 'Not provided' }}\nReturn depart: {{ $json.returnDepartAt || 'Not provided' }}\nBooking link: {{ $json.bookingLink || 'Not provided' }}\n\nThis fare is within the ₱60,000–₱70,000 alert range. Re-check final fare and baggage before booking.",
+        "otherOptions": {}
+      },
+      "id": "a1b2c3d4-6666-4666-8666-666666666666",
+      "name": "Slack - Send Flight Price Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1460,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "SETUP REQUIRED\n1) Search Round-Trip Flights: replace PASTE_YOUR_PARALLEL_API_KEY_HERE.\n2) Slack node: connect Slack credentials and replace REPLACE_WITH_SLACK_CHANNEL_ID.\n3) Supabase node: replace YOUR_PROJECT_REF and both PASTE_SUPABASE_KEY_HERE values.\n4) Create the Supabase table using the SQL supplied in the accompanying setup instructions.\n5) Workflow timezone Asia/Manila; daily at 8:00 AM. Test before activation.\n\nSearch: MNL-IAD, June 1-30 2027, 1 adult, economy, PHP.\nSave every returned flight result to Supabase.\nSend Slack alert only when fare is >= PHP 60,000 AND <= PHP 70,000.\nWorkflow remains inactive until manually activated.\n6) Run the deduplication SQL migration before testing. Supabase insert uses on_conflict=dedupe_key and Prefer resolution=ignore-duplicates, so repeated identical itinerary/price records are skipped.",
+        "height": 300,
+        "width": 390
+      },
+      "id": "a1b2c3d4-7777-4777-8777-777777777777",
+      "name": "Read Me - Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        220,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR_PROJECT_REF.supabase.co/rest/v1/flight_price_checks?on_conflict=dedupe_key",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "PASTE_SUPABASE_KEY_HERE"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer PASTE_SUPABASE_KEY_HERE"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "resolution=ignore-duplicates,return=minimal"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ dedupe_key: $json.dedupe_key, origin: $json.origin, destination: $json.destination, departure_date: $json.departureDate, return_date: $json.returnDate, adults: $json.adults, cabin: $json.cabin, price: $json.price, currency: $json.currency, airline: $json.airline, outbound_stops: $json.outboundStops, inbound_stops: $json.inboundStops, depart_at: $json.departAt, arrive_at: $json.arriveAt, return_depart_at: $json.returnDepartAt, return_arrive_at: $json.returnArriveAt, booking_link: $json.bookingLink, checked_at: $json.checkedAt, status: $json.status, alert_eligible: $json.alertEligible }) }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-9999-4999-8999-999999999999",
+      "name": "Supabase - Save Every Flight Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        520
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 8 AM Manila": {
+      "main": [
+        [
+          {
+            "node": "Search Round-Trip Flights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Round-Trip Flights": {
+      "main": [
+        [
+          {
+            "node": "Find Cheapest Offer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Cheapest Offer": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Save Every Flight Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Is Fare Between PHP 60K and 70K?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Fare Between PHP 60K and 70K?": {
+      "main": [
+        [
+          {
+            "node": "Slack - Send Flight Price Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Manila",
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "versionId": "a1b2c3d4-8888-4888-8888-888888888888",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
